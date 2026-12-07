@@ -141,42 +141,132 @@ select * from alertas;
 -- const int GAS_MAX= 2755;
 
 -- alerta 5
-
-select * from lecturas where id=2;
-call evaluarLectura(2, null);
-
-create or replace procedure evaluarLectura(
-	in id_lectura int,
-
-	out mensaje text
+drop procedure evaluarlectura;
+create or replace procedure evaluarlectura(
+    in id_lectura int
 )
-language plpgsql as $$
-declare 
-	documento jsonb;
+language plpgsql
+as $$
+declare
+    documento jsonb;
+
+    temperatura numeric;
+    humedad numeric;
+    distancia numeric;
+    gas numeric;
+
+    severidad int;
+    hay_alerta boolean default false;
+	mensaje text;
 begin
-	select datos into documento from lecturas where id= id_lectura;
-	mensaje:= 'Todo Ok';
-	if (documento->>'Temperatura')::numeric < 20 or (documento->>'Temperatura')::numeric > 28 then
-		update lecturas set id_status = 5, procesado=true where id = id_lectura; 
-		mensaje:= 'ALERTA: Temperatura fuera de rango';
+    select datos into documento from lecturas where id = id_lectura;
+
+    temperatura := (documento->>'temperatura_c')::numeric;
+    humedad := (documento->>'humedad_pct')::numeric;
+    distancia := (documento->>'distancia_cm')::numeric;
+    gas := (documento->>'gas_adc')::numeric;
+
+    mensaje := 'todo ok';
+
+    if temperatura < 20 or temperatura > 28 then
+        if temperatura < 15 or temperatura > 35 then
+            severidad := 3;
+        elsif temperatura < 18 or temperatura > 30 then
+            severidad := 2;
+        else
+            severidad := 1;
+        end if;
+
+        mensaje := 'alerta: temperatura fuera de rango';
+        hay_alerta := true;
+        insert into alertas (id_lectura, id_severidad, descripcion)values 
+		(id_lectura, severidad, mensaje);
+
+    end if;
+
+    if humedad < 30 or humedad > 65 then
+        if humedad < 20 or humedad > 80 then
+            severidad := 3;
+        elsif humedad < 25 or humedad > 70 then
+            severidad := 2;
+        else
+            severidad := 1;
+        end if;
+
+        mensaje := 'alerta: humedad fuera de rango';
+        hay_alerta := true;
+
+        insert into alertas(id_lectura,id_severidad,descripcion)values 
+		(id_lectura, severidad, mensaje);
+
+    end if;
+	
+	if distancia < 20 then
+		if distancia < 10 then
+			severidad := 3;
+		elsif distancia < 15 then
+			severidad := 2;
+		else
+			severidad := 1;
+		end if;
+
+		mensaje := 'alerta: objeto demasiado cerca';
+		hay_alerta := true;
+
+		insert into alertas(id_lectura, id_severidad, descripcion)values
+		(id_lectura, severidad, mensaje);
 	end if;
 
-	if (documento->>'Humedad')::numeric < 30 or (documento->>'Humedad')::numeric > 65 then
-		update lecturas set id_status = 5, procesado=true where id = id_lectura; 
-		mensaje:= 'ALERTA: Humedad fuera de rango';
+	if gas > 2755 then
+		if gas > 3500 then
+			severidad := 3;
+		elsif gas > 3000 then
+			severidad := 2;
+		else
+			severidad := 1;
+		end if;
+
+		mensaje := 'alerta: nivel de gas elevado';
+		hay_alerta := true;
+
+		insert into alertas(id_lectura,id_severidad,descripcion)values 
+		(id_lectura,severidad,mensaje);
 	end if;
 
-	if (documento->>'Distancia')::numeric < 20 then
-		update lecturas set id_status = 5, procesado=true where id = id_lectura; 
-		mensaje:= 'ALERTA: Objeto demasiado cerca';
-	end if;
-
-	if (documento->>'Gas ADC')::numeric > 2755 then
-		update lecturas set id_status = 5, procesado=true where id = id_lectura; 
-		mensaje:= 'ALERTA: Nivel de Gas elevado';
+	if hay_alerta then 
+		update lecturas set id_status = 5, procesado = true where id = id_lectura;
+	else
+		update lecturas set procesado = true where id = id_lectura;
 	end if;
 end;
 $$;
+
+create or replace function validarLectura()
+returns trigger
+language plpgsql as $$
+declare 
+	mensaje text;
+begin
+	call evaluarLectura(NEW.id);
+
+	return new;
+end;$$;
+
+create constraint trigger tgr_alerta
+after insert on lecturas
+deferrable initially deferred
+for each row execute function validarLectura();
+
+insert into lecturas(id_dispositivo, datos) values
+(1, '{
+	"Temperatura": 21.4,
+	"Humedad": 53,
+	"Distancia": 16,
+	"Movimiento": "No",
+	"Gas ADC": 2173
+}');
+commit;
+
 
 create or replace function obtener_lecturas_dashboard(
 	p_fecha_inicio date default null,

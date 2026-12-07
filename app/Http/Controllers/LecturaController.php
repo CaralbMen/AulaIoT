@@ -41,7 +41,7 @@ class LecturaController extends Controller
         }
 
         try{
-            return DB::transaction(function() use($entrada, $dispositivo) {
+            $registro = DB::transaction(function() use($entrada, $dispositivo) {
                 //Preparar el Json
                 $datos= $entrada['datos'];
 
@@ -62,40 +62,42 @@ class LecturaController extends Controller
                     [$dispositivo->id, $json]
                 );
 
-                $lectura= DB::table('lecturas as l')
-                    ->join('status as e', 'l.id_status','=', 'e.id')
-                    ->where('l.id', $registro->id)
-                    ->first([
-                        'l.id',
-                        'l.fecha',
-                        'l.procesado',
-                        'l.id_status',
-                        'e.nombre as status'
-                    ]);
-
-                $alertas= DB::table('alertas as a')
-                    ->join('severidades as s', 'a.id_severidad', '=', 's.id')
-                    ->where('a.id_lectura', $registro->id)
-                    ->get([
-                        'a.descripcion',
-                        'a.atendida',
-                        's.nombre as severidad'
-                    ]);
-
-                //Respuesta
-                return response()->json([
-                    'mensaje'=> 'Lectura registrada',
-                    'id_lectura'=> (int) $lectura->id,
-                    'codigo'=>$dispositivo->codigo,
-                    'status'=>$lectura->status,
-                    'procesado'=>in_array(
-                        $lectura->procesado,
-                        [true, 1, '1', 't', 'true'],
-                        true
-                    ),
-                    'alertas'=>$alertas
-                ], 201);
+                return $registro;
             });
+
+            // The deferred trigger finishes during commit, so read its results afterward.
+            $lectura= DB::table('lecturas as l')
+                ->join('status as e', 'l.id_status','=', 'e.id')
+                ->where('l.id', $registro->id)
+                ->first([
+                    'l.id',
+                    'l.fecha',
+                    'l.procesado',
+                    'l.id_status',
+                    'e.nombre as status'
+                ]);
+
+            $alertas= DB::table('alertas as a')
+                ->join('severidades as s', 'a.id_severidad', '=', 's.id')
+                ->where('a.id_lectura', $registro->id)
+                ->get([
+                    'a.descripcion',
+                    'a.atendida',
+                    's.nombre as severidad'
+                ]);
+
+            return response()->json([
+                'mensaje'=> 'Lectura registrada',
+                'id_lectura'=> (int) $lectura->id,
+                'codigo'=>$dispositivo->codigo,
+                'status'=>$lectura->status,
+                'procesado'=>in_array(
+                    $lectura->procesado,
+                    [true, 1, '1', 't', 'true'],
+                    true
+                ),
+                'alertas'=>$alertas
+            ], 201);
         }catch(Throwable $e){
             Log::error('Error al registrar la lectura', ['error'=>$e->getMessage()]);
 
