@@ -111,11 +111,46 @@ class DashboardTest extends TestCase
             ->assertJsonPath('kpis.inactivos', 0)
             ->assertJsonPath('kpis.dispositivos', 1)
             ->assertJsonPath('kpis.alertas_activas', 1)
+            ->assertJsonPath('kpis.alertas_por_severidad.alta', 1)
             ->assertJsonPath('kpis.temperatura_promedio', 24)
             ->assertJsonPath('kpis.humedad_promedio', 50)
             ->assertJsonPath('dispositivos.0.codigo', 'ESP32-01')
             ->assertJsonPath('alertas.0.descripcion', 'Temperatura alta')
             ->assertJsonPath('lecturas.0.status', 'Normal');
+    }
+
+    public function test_dashboard_counts_alerts_in_each_severity_level(): void
+    {
+        DB::table('severidades')->insert([
+            ['id' => 2, 'nombre' => 'Media'],
+            ['id' => 3, 'nombre' => 'Baja'],
+        ]);
+        DB::table('alertas')->insert([
+            [
+                'id' => 3,
+                'id_lectura' => 1,
+                'fecha' => '2026-12-03 10:02:00',
+                'id_severidad' => 2,
+                'descripcion' => 'Nivel preventivo',
+                'atendida' => true,
+            ],
+            [
+                'id' => 4,
+                'id_lectura' => 1,
+                'fecha' => '2026-12-03 10:03:00',
+                'id_severidad' => 3,
+                'descripcion' => 'Aviso informativo',
+                'atendida' => false,
+            ],
+        ]);
+
+        $this->getJson('/api/dashboard?ubicacion_id=1')
+            ->assertOk()
+            ->assertJsonPath('kpis.alertas_por_severidad.baja', 1)
+            ->assertJsonPath('kpis.alertas_por_severidad.media', 1)
+            ->assertJsonPath('kpis.alertas_por_severidad.alta', 1)
+            ->assertJsonPath('kpis.alertas_activas', 2)
+            ->assertJsonPath('kpis.alertas_atendidas', 1);
     }
 
     public function test_alert_can_be_marked_as_attended(): void
@@ -136,6 +171,7 @@ class DashboardTest extends TestCase
             ->assertJsonPath('grafica.series.0.codigo', 'ESP32-01')
             ->assertJsonPath('grafica.series.0.lecturas.0.datos.distancia_cm', 100)
             ->assertJsonPath('grafica.series.1.lecturas.0.datos.movimiento', true)
+            ->assertJsonPath('kpis.alertas_por_severidad.alta', 2)
             ->assertJsonPath('gas.0.ubicacion', 'Laboratorio B');
     }
 
@@ -166,6 +202,19 @@ class DashboardTest extends TestCase
 
         $this->getJson('/api/dashboard?fecha_inicio=2026-12-04&fecha_fin=2026-12-03')
             ->assertUnprocessable();
+    }
+
+    public function test_dashboard_rejects_future_period_dates(): void
+    {
+        $tomorrow = now()->addDay()->toDateString();
+
+        $this->getJson('/api/dashboard?fecha_inicio=' . $tomorrow)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('fecha_inicio');
+
+        $this->getJson('/api/dashboard?fecha_fin=' . $tomorrow)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('fecha_fin');
     }
 
     public function test_chart_history_is_not_limited_to_thirty_readings_per_device(): void
@@ -223,6 +272,8 @@ class DashboardTest extends TestCase
             ->assertSee('id="temperature-zoom-level">30 °C', false)
             ->assertSee('id="export-filter-card"', false)
             ->assertSee('id="download-export"', false)
+            ->assertSee('id="date-from" type="date" max="' . now()->toDateString() . '"', false)
+            ->assertSee('id="date-to" type="date" max="' . now()->toDateString() . '"', false)
             ->assertSee('id="font-smaller"', false)
             ->assertSee('id="font-larger"', false)
             ->assertSee('id="theme-toggle"', false)

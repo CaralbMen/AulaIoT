@@ -17,7 +17,6 @@
                 <span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i></span>
                             <span class="brand-copy"><strong>AquaNode</strong><small>TELEMETRÍA HÍDRICA</small></span>
             </a>
-            <span class="live-status">EN VIVO</span>
             <nav class="dock-nav" aria-label="Navegación principal">
                 <a class="nav-tab active" href="#overview" data-section="overview">Resumen Hídrico</a>
                 <a class="nav-tab" href="#stations" data-section="stations">Nodos y Pozos</a>
@@ -27,6 +26,7 @@
             <div class="chart-filters" aria-label="Filtros de gráficas">
                 <label><span>ESTACIÓN</span><select id="location-filter"><option value="">Todas</option></select></label>
                 <label><span>NODO ESP32</span><select id="device-filter"><option value="">Todos</option></select></label>
+                <button class="button button-quiet clear-filters" id="clear-filters" type="button" title="Restablecer todos los filtros">Limpiar filtros</button>
             </div>
             <div class="export-menu">
                 <button class="button button-export" id="global-export" type="button" title="Abrir filtros y opciones de exportación" aria-expanded="false" aria-controls="export-filter-card">
@@ -39,8 +39,8 @@
                         <button class="filter-card-close" id="close-export-filter" type="button" aria-label="Cerrar filtros">×</button>
                     </div>
                     <div class="filter-card-grid">
-                        <label><span>DESDE</span><input id="date-from" type="date" aria-label="Fecha inicial del periodo"></label>
-                        <label><span>HASTA</span><input id="date-to" type="date" aria-label="Fecha final del periodo"></label>
+                        <label><span>DESDE</span><input id="date-from" type="date" max="{{ now()->toDateString() }}" aria-label="Fecha inicial del periodo"></label>
+                        <label><span>HASTA</span><input id="date-to" type="date" max="{{ now()->toDateString() }}" aria-label="Fecha final del periodo"></label>
                     </div>
                     <div class="filter-card-actions">
                         <button class="button button-quiet" id="clear-date-filter" type="button">Todo el historial</button>
@@ -133,6 +133,26 @@
             </div>
         </section>
 
+        <section class="section-block" aria-labelledby="severity-title">
+            <div class="severity-chart-layout">
+                <article class="glass chart-card severity-chart-card">
+                    <div class="chart-heading">
+                        <div><span class="chart-index">ATENCIÓN OPERATIVA</span><h3 id="severity-title">Alertas por severidad</h3><p>Conteo según los filtros activos</p></div>
+                        <div class="chart-zoom" role="group" aria-label="Escala de alertas por severidad">
+                            <button class="zoom-button" type="button" data-chart-zoom="severity" data-direction="-1" aria-label="Ampliar escala de alertas">−</button>
+                            <span id="severity-zoom-level">—</span>
+                            <button class="zoom-button" type="button" data-chart-zoom="severity" data-direction="1" aria-label="Reducir escala de alertas">+</button>
+                        </div>
+                    </div>
+                    <div class="chart-frame"><div class="chart-plot" id="severity-chart" role="img" aria-label="Gráfica de barras de alertas por severidad"></div></div>
+                </article>
+                <article class="glass chart-card severity-status-card">
+                    <div class="chart-heading"><div><span class="chart-index">ESTADO DE LA FLOTA</span><h3>Sensores por estado</h3></div></div>
+                    <div class="chart-frame"><div class="chart-plot pie-chart-plot" id="device-status-chart" role="img" aria-label="Gráfica circular de sensores por estado"><div class="chart-empty">Cargando sensores…</div></div></div>
+                </article>
+            </div>
+        </section>
+
         <section class="section-block" id="stations">
             <div class="section-heading">
                 <div><span class="eyebrow">ESTACIONES Y POZOS</span><h2>Nodos de monitoreo</h2><p class="section-subtitle">Estado de sensores instalados en la infraestructura.</p></div>
@@ -150,7 +170,17 @@
             <div class="glass table-card">
                 <div class="table-toolbar">
                     <label class="search-field"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg><input id="alert-search" type="search" placeholder="Buscar alerta, estación o nodo"></label>
-                    <div class="table-tools"><select id="alert-status-filter" aria-label="Filtrar alertas"><option value="">Todos los estados</option><option value="pendiente">Pendientes</option><option value="atendida">Atendidas</option></select><button class="button button-quiet table-export" id="alert-export" type="button">↓ Excel</button></div>
+                    <div class="table-tools">
+                        <select id="alert-status-filter" aria-label="Filtrar alertas"><option value="">Todos los estados</option><option value="pendiente">Pendientes</option><option value="atendida">Atendidas</option></select>
+                        <div class="alert-totals" aria-label="Totales de alertas">
+                            <span class="alert-total low">Baja <b id="alert-total-low">—</b></span>
+                            <span class="alert-total medium">Media <b id="alert-total-medium">—</b></span>
+                            <span class="alert-total high">Alta <b id="alert-total-high">—</b></span>
+                            <span class="alert-total pending">Pendientes <b id="alert-total-pending">—</b></span>
+                            <span class="alert-total attended">Atendidas <b id="alert-total-attended">—</b></span>
+                        </div>
+                        <button class="button button-quiet table-export" id="alert-export" type="button">↓ Excel</button>
+                    </div>
                 </div>
                 <div class="table-scroll"><table><thead><tr><th>NODO / ESTACIÓN</th><th>CONDICIÓN HÍDRICA</th><th>SEVERIDAD</th><th>FECHA Y HORA</th><th>ESTADO / ACCIÓN</th></tr></thead><tbody id="alerts-body"><tr><td class="table-empty" colspan="5">Cargando alertas…</td></tr></tbody></table></div>
                 <div class="table-pagination" id="alerts-pagination"><span id="alerts-range">Mostrando 0-0 de 0 registros</span><div class="page-controls" id="alerts-pages"></div></div>
@@ -160,7 +190,11 @@
         <section class="section-block" id="logbook">
             <div class="section-heading">
                 <div><span class="eyebrow">REGISTRO DE TELEMETRÍA</span><h2>Bitácora de operación</h2></div>
-                <span class="section-note" id="readings-total">— registros</span>
+                <div class="reading-totals" aria-label="Totales de la bitácora">
+                    <span class="section-note" id="readings-total">— registros</span>
+                    <span class="reading-status-count alert">En alerta <b id="readings-alert-count">—</b></span>
+                    <span class="reading-status-count normal">Operación normal <b id="readings-normal-count">—</b></span>
+                </div>
             </div>
             <div class="glass table-card">
                 <div class="table-toolbar">

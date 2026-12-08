@@ -56,7 +56,7 @@ const state = {
     busy: false,
     queued: false,
     appliedFilterKey: null,
-    chartZoomOffset: { temperature: 0, humidity: 0, gas: 0, distance: 0 },
+    chartZoomOffset: { temperature: 0, humidity: 0, gas: 0, distance: 0, severity: 0 },
     timer: null,
     toast: null,
 };
@@ -216,6 +216,12 @@ function renderOverview(data) {
     $('nav-alert-count').hidden = !alerts;
     $('alert-foot').textContent = alerts ? `${alerts} requieren revisión en campo` : 'Sin eventos pendientes';
     $('alerts-kpi').classList.toggle('has-alerts', alerts > 0);
+    const severityCounts = kpis.alertas_por_severidad || {};
+    $('alert-total-low').textContent = whole(severityCounts.baja || 0);
+    $('alert-total-medium').textContent = whole(severityCounts.media || 0);
+    $('alert-total-high').textContent = whole(severityCounts.alta || 0);
+    $('alert-total-pending').textContent = whole(alerts);
+    $('alert-total-attended').textContent = whole(kpis.alertas_atendidas || 0);
     for (const [metric, value, target, stateTarget] of [
         ['temperature', kpis.temperatura_promedio, 'average-temperature', 'temperature-state'],
         ['humidity', kpis.humedad_promedio, 'average-humidity', 'humidity-state'],
@@ -368,6 +374,126 @@ function renderCharts() {
         makeChart(metric, readingsForMetric(metric), chartConfigs[metric]);
         updateChartZoomControls(metric);
     });
+    if (state.data) {
+        renderSeverityChart(state.data.kpis.alertas_por_severidad || {});
+        renderDeviceStatusChart(state.data.dispositivos || []);
+    }
+}
+function renderSeverityChart(counts = {}) {
+    const container = $('severity-chart');
+    const scale = severityScale(counts);
+    const signature = JSON.stringify([counts, scale.max, container.clientWidth, document.documentElement.dataset.theme, dashboardFontScale]);
+    if (container.dataset.chartSignature === signature) return;
+    const dark = document.documentElement.dataset.theme === 'dark';
+    $('severity-zoom-level').textContent = `${whole(scale.max)} alertas`;
+    document.querySelectorAll('[data-chart-zoom="severity"]').forEach((button) => {
+        const direction = Number(button.dataset.direction);
+        button.disabled = direction > 0 ? scale.max <= 1 : scale.max >= 10000;
+    });
+    const data = new window.google.visualization.DataTable();
+    data.addColumn('string', 'Severidad');
+    data.addColumn('number', 'Cantidad');
+    data.addColumn({ type: 'string', role: 'style' });
+    data.addColumn({ type: 'string', role: 'annotation' });
+    const total = ['baja', 'media', 'alta']
+        .reduce((sum, level) => sum + Number(counts[level] || 0), 0);
+    data.addRows([
+        [`Baja (${whole(counts.baja || 0)})`, Number(counts.baja || 0), 'color: #67a96b', total ? `${(Number(counts.baja || 0) / total * 100).toFixed(1)}%` : ''],
+        [`Media (${whole(counts.media || 0)})`, Number(counts.media || 0), 'color: #e6b842', total ? `${(Number(counts.media || 0) / total * 100).toFixed(1)}%` : ''],
+        [`Alta (${whole(counts.alta || 0)})`, Number(counts.alta || 0), 'color: #c94f59', total ? `${(Number(counts.alta || 0) / total * 100).toFixed(1)}%` : ''],
+    ]);
+    new window.google.visualization.ColumnChart(container).draw(data, {
+        accessibility: { enabled: true },
+        annotations: {
+            alwaysOutside: false,
+            textStyle: { color: '#28342e', fontSize: Math.round(10 * dashboardFontScale), bold: true },
+        },
+        backgroundColor: 'transparent',
+        chartArea: { left: 64, top: 16, width: '86%', height: '68%' },
+        fontName: 'Manrope',
+        hAxis: {
+            title: 'Severidad (total de alertas)',
+            textStyle: { color: dark ? '#d2e0db' : '#697363', fontSize: Math.round(10 * dashboardFontScale) },
+            titleTextStyle: { color: dark ? '#d2e0db' : '#697363', fontSize: Math.round(10 * dashboardFontScale) },
+        },
+        legend: { position: 'none' },
+        tooltip: { textStyle: { fontSize: Math.round(10 * dashboardFontScale) } },
+        vAxis: {
+            title: 'Cantidad de alertas',
+            format: '0',
+            viewWindowMode: 'explicit',
+            viewWindow: { min: 0, max: scale.max },
+            textStyle: { color: dark ? '#d2e0db' : '#697363', fontSize: Math.round(9 * dashboardFontScale) },
+            titleTextStyle: { color: dark ? '#d2e0db' : '#697363', fontSize: Math.round(10 * dashboardFontScale) },
+            gridlines: { color: dark ? '#355256' : '#eceee8', count: 5 },
+        },
+    });
+    container.dataset.chartSignature = signature;
+}
+function severityScale(counts, offset = state.chartZoomOffset.severity) {
+    const maximumCount = Math.max(0, ...['baja', 'media', 'alta'].map((level) => Number(counts[level] || 0)));
+    const step = Math.max(1, Math.ceil(Math.max(maximumCount, 5) / 10));
+    const baseMaximum = Math.max(5, Math.ceil((maximumCount * 1.1) / step) * step);
+
+    return {
+        max: Math.max(1, Math.min(10000, baseMaximum + offset * step)),
+        step,
+    };
+}
+function changeSeverityScale(direction) {
+    const counts = state.data?.kpis.alertas_por_severidad || {};
+    const currentScale = severityScale(counts);
+    const nextOffset = state.chartZoomOffset.severity + (direction < 0 ? 1 : -1);
+    const nextScale = severityScale(counts, nextOffset);
+    if (nextScale.max === currentScale.max) return;
+    state.chartZoomOffset.severity = nextOffset;
+    renderCharts();
+}
+function renderDeviceStatusChart(devices) {
+    const container = $('device-status-chart');
+    const signature = JSON.stringify([
+        devices.map((device) => [device.id, device.id_status, device.status]),
+        container.clientWidth,
+        document.documentElement.dataset.theme,
+        dashboardFontScale,
+    ]);
+    if (container.dataset.chartSignature === signature) return;
+    if (!devices.length) {
+        container.innerHTML = '<div class="chart-empty">No hay sensores para mostrar</div>';
+        container.dataset.chartSignature = signature;
+        return;
+    }
+
+    const counts = new Map([['Activo', 0], ['Inactivo', 0]]);
+    devices.forEach((device) => {
+        const status = normalize(device.status);
+        const label = status === 'activo' || status === 'active'
+            ? 'Activo'
+            : status === 'inactivo' || status === 'inactive'
+                ? 'Inactivo'
+                : device.status || 'Otro estado';
+        counts.set(label, (counts.get(label) || 0) + 1);
+    });
+    const colors = { Activo: '#67a96b', Inactivo: '#c94f59' };
+    const data = new window.google.visualization.DataTable();
+    data.addColumn('string', 'Estado');
+    data.addColumn('number', 'Sensores');
+    [...counts].forEach(([status, count]) => data.addRow([`${status} (${count})`, count]));
+    new window.google.visualization.PieChart(container).draw(data, {
+        accessibility: { enabled: true },
+        backgroundColor: 'transparent',
+        chartArea: { left: 8, top: 8, width: '96%', height: '82%' },
+        colors: [...counts.keys()].map((status) => colors[status] || '#e6b842'),
+        fontName: 'Manrope',
+        legend: {
+            alignment: 'center',
+            position: 'bottom',
+            textStyle: { color: document.documentElement.dataset.theme === 'dark' ? '#d2e0db' : '#697363', fontSize: Math.round(9 * dashboardFontScale) },
+        },
+        pieSliceText: 'percentage',
+        tooltip: { textStyle: { fontSize: Math.round(10 * dashboardFontScale) } },
+    });
+    container.dataset.chartSignature = signature;
 }
 function updateChartZoomControls(metric) {
     const offset = state.chartZoomOffset[metric];
@@ -501,7 +627,7 @@ function renderAlerts(alerts) {
     const filtered = filterAlerts();
     const offset = updatePager('alerts', filtered.length);
     const rows = filtered.slice(offset, offset + PAGE_SIZE);
-    const pending = alerts.filter((alert) => !alert.atendida).length;
+    const pending = Number(state.data?.kpis.alertas_activas ?? alerts.filter((alert) => !alert.atendida).length);
     $('alert-summary').textContent = `${pending} alerta${pending === 1 ? '' : 's'} pendiente${pending === 1 ? '' : 's'}`;
     if (!rows.length) {
         $('alerts-body').innerHTML = `<tr><td class="table-empty" colspan="5">${alerts.length ? 'No hay coincidencias con estos filtros.' : 'No hay alertas registradas en las estaciones seleccionadas.'}</td></tr>`;
@@ -533,7 +659,10 @@ function renderReadings(readings) {
     const filtered = filterReadings();
     const offset = updatePager('readings', filtered.length);
     const rows = filtered.slice(offset, offset + PAGE_SIZE);
+    const alertCount = readings.filter(readingAlert).length;
     $('readings-total').textContent = `${filtered.length} de ${readings.length} registros`;
+    $('readings-alert-count').textContent = whole(alertCount);
+    $('readings-normal-count').textContent = whole(readings.length - alertCount);
     if (!rows.length) {
         $('readings-body').innerHTML = `<tr><td class="table-empty" colspan="10">${readings.length ? 'No hay lecturas para los filtros seleccionados.' : 'Aún no se reciben lecturas.'}</td></tr>`;
         return;
@@ -664,6 +793,18 @@ function setExportFilterCard(open) {
     exportButton.setAttribute('aria-expanded', String(open));
 }
 
+function localDateToday() {
+    const now = new Date();
+    now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+    return now.toISOString().slice(0, 10);
+}
+function updateDateLimits() {
+    const today = localDateToday();
+    dateFromFilter.max = today;
+    dateToFilter.max = today;
+    return today;
+}
+updateDateLimits();
 locationFilter.addEventListener('change', () => {
     deviceFilter.value = '';
     state.pages = { alerts: 1, readings: 1 };
@@ -674,12 +815,40 @@ deviceFilter.addEventListener('change', () => {
     refreshDashboard(true);
 });
 function refreshForPeriod() {
+    const today = updateDateLimits();
+    const futureDateSelected = [dateFromFilter, dateToFilter]
+        .some((filter) => filter.value && filter.value > today);
+    if (futureDateSelected) {
+        if (dateFromFilter.value > today) dateFromFilter.value = '';
+        if (dateToFilter.value > today) dateToFilter.value = '';
+        toast('No se pueden seleccionar fechas posteriores a hoy.', true);
+        return;
+    }
     if (dateFromFilter.value && dateToFilter.value && dateFromFilter.value > dateToFilter.value) {
         toast('La fecha inicial debe ser anterior o igual a la fecha final.', true);
         return;
     }
     state.pages = { alerts: 1, readings: 1 };
     refreshDashboard(true);
+}
+function clearDashboardFilters() {
+    locationFilter.value = '';
+    deviceFilter.value = '';
+    dateFromFilter.value = '';
+    dateToFilter.value = '';
+    $('device-search').value = '';
+    $('alert-search').value = '';
+    $('alert-status-filter').value = '';
+    $('reading-search').value = '';
+    $('reading-status-filter').value = '';
+    state.pages = { alerts: 1, readings: 1 };
+    state.activeDevice = '';
+    $('device-grid').scrollLeft = 0;
+    setExportFilterCard(false);
+    renderDevices(state.data?.dispositivos || []);
+    renderAlerts(state.alerts);
+    renderReadings(state.readings);
+    refreshForPeriod();
 }
 dateFromFilter.addEventListener('change', refreshForPeriod);
 dateToFilter.addEventListener('change', refreshForPeriod);
@@ -708,8 +877,13 @@ $('device-search').addEventListener('input', () => {
 $('device-grid').addEventListener('scroll', () => requestAnimationFrame(updateCarousel), { passive: true });
 $('device-previous').addEventListener('click', () => moveCarousel(-1));
 $('device-next').addEventListener('click', () => moveCarousel(1));
+$('clear-filters').addEventListener('click', clearDashboardFilters);
 document.querySelectorAll('[data-chart-zoom]').forEach((button) => {
-    button.addEventListener('click', () => changeChartScale(button.dataset.chartZoom, Number(button.dataset.direction)));
+    button.addEventListener('click', () => {
+        const direction = Number(button.dataset.direction);
+        if (button.dataset.chartZoom === 'severity') changeSeverityScale(direction);
+        else changeChartScale(button.dataset.chartZoom, direction);
+    });
 });
 $('alert-search').addEventListener('input', () => { state.pages.alerts = 1; renderAlerts(state.alerts); });
 $('alert-status-filter').addEventListener('change', () => { state.pages.alerts = 1; renderAlerts(state.alerts); });

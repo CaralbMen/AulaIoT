@@ -28,6 +28,11 @@ class LecturaController extends Controller
                 'required|integer|between:0,4095'
         ]);
 
+        Log::channel('stderr')->info(json_encode(
+            $entrada['datos'],
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+        ));
+
         //Buscar el ESP32 Registrado
         $dispositivo= DB::table('dispositivos')
             ->where('codigo', $entrada['codigo'])
@@ -55,7 +60,6 @@ class LecturaController extends Controller
                     $datos,
                     JSON_THROW_ON_ERROR
                 );
-
                 //INsertar la lectur
                 $registro= DB::selectOne(
                     "insert into lecturas (id_dispositivo, datos) values(?, cast(? as JSONB)) returning id",
@@ -155,8 +159,8 @@ class LecturaController extends Controller
             'ubicacion_id' => 'sometimes|nullable|integer|min:1',
             'dispositivo_id' => 'sometimes|nullable|integer|min:1',
             'atendidas' => 'sometimes|boolean',
-            'fecha_inicio' => 'sometimes|nullable|date_format:Y-m-d',
-            'fecha_fin' => 'sometimes|nullable|date_format:Y-m-d|after_or_equal:fecha_inicio',
+            'fecha_inicio' => 'sometimes|nullable|date_format:Y-m-d|before_or_equal:today',
+            'fecha_fin' => 'sometimes|nullable|date_format:Y-m-d|after_or_equal:fecha_inicio|before_or_equal:today',
         ]);
 
         $ubicaciones = DB::table('ubicaciones')
@@ -305,6 +309,21 @@ class LecturaController extends Controller
             ->leftJoin('severidades as sv', 'a.id_severidad', '=', 'sv.id')
             ->where($filtrosAlertas);
         $alertasPendientes = (clone $alertasBase)->where('a.atendida', false)->count();
+        $alertasAtendidas = (clone $alertasBase)->where('a.atendida', true)->count();
+        $conteoAlertasPorSeveridad = (clone $alertasBase)
+            ->selectRaw("
+                CASE
+                    WHEN LOWER(COALESCE(sv.nombre, '')) LIKE '%baj%'
+                        OR LOWER(COALESCE(sv.nombre, '')) LIKE '%low%' THEN 'baja'
+                    WHEN LOWER(COALESCE(sv.nombre, '')) LIKE '%med%' THEN 'media'
+                    WHEN LOWER(COALESCE(sv.nombre, '')) LIKE '%alt%'
+                        OR LOWER(COALESCE(sv.nombre, '')) LIKE '%high%'
+                        OR LOWER(COALESCE(sv.nombre, '')) LIKE '%crit%' THEN 'alta'
+                END AS severidad,
+                COUNT(*) AS cantidad
+            ")
+            ->groupBy('severidad')
+            ->pluck('cantidad', 'severidad');
         $alertas = (clone $alertasBase)
             ->when(empty($filtros['atendidas']), function ($query) {
                 $query->where('a.atendida', false);
@@ -369,6 +388,12 @@ class LecturaController extends Controller
                 'inactivos' => $inactivos,
                 'dispositivos' => $dispositivosActuales,
                 'alertas_activas' => $alertasPendientes,
+                'alertas_atendidas' => $alertasAtendidas,
+                'alertas_por_severidad' => [
+                    'baja' => (int) ($conteoAlertasPorSeveridad['baja'] ?? 0),
+                    'media' => (int) ($conteoAlertasPorSeveridad['media'] ?? 0),
+                    'alta' => (int) ($conteoAlertasPorSeveridad['alta'] ?? 0),
+                ],
                 'temperatura_promedio' => $temperaturaPromedio,
                 'humedad_promedio' => $humedadPromedio,
                 'ultima_sincronizacion' => $lecturas->first()->fecha ?? null,
